@@ -9,6 +9,7 @@ A scoped, portfolio-sized rebuild of a slice of [Open WebUI](https://github.com/
 | Backend | Spring Boot 4.1, Spring Framework 7, Java 25 (Temurin) |
 | Modularity | Spring Modulith 2.1 — package-per-module boundaries, enforced by an ArchUnit-backed test, not just convention |
 | Auth | Spring Security 7 — self-issued RSA-signed JWT (resource server + encoder), GitHub OAuth2 login, method-level RBAC |
+| Chat | Spring AI 2.0 `ChatClient` over Ollama, streamed token-by-token over WebSocket/STOMP, JWT-authenticated on the STOMP CONNECT frame, virtual threads on both the HTTP and STOMP channels |
 | Persistence | Spring Data JPA + Hibernate, Postgres |
 | Testing | JUnit 5, Testcontainers (real Postgres in CI, not H2), Surefire for unit tests / Failsafe for integration tests |
 | Build | Maven (wrapper committed, no local Maven install required) |
@@ -23,13 +24,17 @@ backend/
       user/   — User entity, repository, Role, admin-only user listing
       auth/   — JWT signing/validation, password encoding, register/login,
                 GitHub OAuth2 login, SecurityFilterChain
-    chat/     — stub, sprint 03
+    chat/     — Chat/ChatMessage (owner referenced by id only, not a JPA
+                relationship — see the note in Chat.java), REST history
+                endpoints, WebSocket/STOMP config, streaming message handler
     rag/      — stub, sprint 04
     tools/    — Tools / MCP module (GitHub HTTP interface client demo)
   src/test/java/dev/webuijvm/
     ModularityTests.java              — fails the build on a module boundary violation
     core/user/UserRepositoryIT.java   — Testcontainers-backed persistence test
     core/auth/AuthFlowIT.java         — register/login/RBAC over the real security filter chain
+    chat/ChatStreamIT.java            — real WebSocket, real JWT, real STOMP frames,
+                                         stubbed model (see StubChatModelConfig)
 ```
 
 Each top-level package under `dev.webuijvm` is a Spring Modulith application module. `ModularityTests` calls `ApplicationModules.of(BackendApplication.class).verify()` — if `chat` reaches into `rag`'s internals without going through a public API, the build fails.
@@ -92,6 +97,26 @@ then log in again — the new token carries the updated role.
 
 Without these, the app still boots fine (falls back to a placeholder so CI and local dev aren't blocked on it) — the GitHub login button just won't complete the handshake until real credentials are set.
 
+### Chat
+
+Needs [Ollama](https://ollama.com) running locally with a model pulled (`ollama pull gemma3:270m` — small and fast to iterate against; swap via `OLLAMA_MODEL` env var for anything else you've already pulled). The app boots and every non-chat endpoint works fine even without Ollama running — Spring AI's `ChatModel` bean doesn't connect eagerly, it only reaches out when a chat message actually gets sent.
+
+Chat history is plain REST:
+
+```bash
+# create a chat
+curl -X POST http://localhost:8080/api/chats -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"title":"My chat"}'
+
+# list your chats / a chat's message history
+curl http://localhost:8080/api/chats -H "Authorization: Bearer <token>"
+curl http://localhost:8080/api/chats/<chatId>/messages -H "Authorization: Bearer <token>"
+```
+
+Sending a message and receiving the streamed reply happens over WebSocket/STOMP, not REST — curl can't speak that protocol, so there's no one-liner for it. Connect to `ws://localhost:8080/ws`, send a STOMP CONNECT frame with an `Authorization: Bearer <token>` header, subscribe to `/user/queue/chats.<chatId>`, then send a `{"content": "..."}` JSON body to `/app/chats/<chatId>/send`. Tokens arrive as `{"content": "...", "done": false}` until a final `{"content": "", "done": true}`.
+
+`backend/src/test/java/dev/webuijvm/chat/ChatStreamIT.java` is a complete, runnable example of this exact flow using `WebSocketStompClient` — read that if you want working client code instead of the protocol description above.
+
 ## Testing
 
 ```bash
@@ -99,13 +124,13 @@ cd backend
 ./mvnw clean verify
 ```
 
-This runs unit/context tests (Surefire) plus the Modulith boundary check, `UserRepositoryIT`, and `AuthFlowIT` — all three against a real Postgres container (Failsafe). `verify` is also what CI runs.
+This runs unit/context tests (Surefire) plus the Modulith boundary check, `UserRepositoryIT`, `AuthFlowIT`, and `ChatStreamIT` — all against a real Postgres container (Failsafe). None of it needs Ollama running; `ChatStreamIT` swaps in a stubbed `ChatModel` (`StubChatModelConfig`, `@Primary`) so the streaming test is deterministic and CI-safe. `verify` is also what CI runs.
 
 ## Sprint status
 
 - [x] **01 — Spring Boot 4 skeleton, Modulith-shaped.** Module boundaries, one JPA entity + Testcontainers IT, one declarative HTTP interface client, GitHub Actions CI.
 - [x] **02 — Auth (Spring Security 7, JWT, OAuth2).** Self-issued RSA-signed JWTs (register/login), GitHub OAuth2 login minting the same token type, `@PreAuthorize`-enforced admin endpoint, delegating password encoder.
-- [ ] 03 — Streaming chat (Spring AI `ChatClient`, WebSocket/STOMP, virtual threads)
+- [x] **03 — Streaming chat (Spring AI `ChatClient`, WebSocket/STOMP, virtual threads).** Chat/ChatMessage persistence (owner referenced by id — first real cross-module boundary), JWT-authenticated STOMP CONNECT, token-by-token streaming from a real Ollama model, virtual threads wired explicitly onto the STOMP channels (Spring MVC's virtual-thread switch doesn't cover them).
 - [ ] 04 — RAG slice (Tika, pgvector via Spring AI `VectorStore`)
 - [ ] 05 — Tool calling & MCP
 - [ ] 06 — Angular 22 UI (signals, zoneless, `httpResource()`)

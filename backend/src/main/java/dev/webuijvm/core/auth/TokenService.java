@@ -28,6 +28,7 @@ class TokenService {
 				.subject(user.getEmail())
 				.issuedAt(now)
 				.expiresAt(now.plus(1, ChronoUnit.HOURS))
+				.claim("userId", user.getId().toString())
 				.claim("role", user.getRole().name())
 				.claim("displayName", user.getDisplayName())
 				.build();

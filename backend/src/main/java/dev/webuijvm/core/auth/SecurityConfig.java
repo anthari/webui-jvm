@@ -72,7 +72,11 @@ class SecurityConfig {
 				// in practice even though the policy technically allows a session.
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
 				.authorizeHttpRequests(authorize -> authorize
-						.requestMatchers("/api/auth/**", "/actuator/**", "/oauth2/**", "/login/**")
+						// /ws is intentionally open at the HTTP layer — a browser can't
+						// attach a custom Authorization header to a WebSocket handshake,
+						// so JwtStompAuthInterceptor authenticates one level up, on the
+						// STOMP CONNECT frame itself, which does support custom headers.
+						.requestMatchers("/api/auth/**", "/actuator/**", "/oauth2/**", "/login/**", "/ws/**")
 						.permitAll()
 						.anyRequest()
 						.authenticated())
