@@ -1,5 +1,5 @@
 /**
- * RAG / knowledge module — ingestion, embeddings, pgvector retrieval. Stub until sprint 04.
+ * RAG / knowledge module — Tika ingestion, chunking, pgvector-backed retrieval.
  */
 @org.springframework.modulith.ApplicationModule(
 		displayName = "RAG / Knowledge"

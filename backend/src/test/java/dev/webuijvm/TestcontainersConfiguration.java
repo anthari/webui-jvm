@@ -12,7 +12,13 @@ public class TestcontainersConfiguration {
 	@Bean
 	@ServiceConnection
 	PostgreSQLContainer postgresContainer() {
-		return new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"));
+		// pgvector/pgvector, not postgres — RAG's embedding column needs the
+		// extension, which vanilla Postgres images don't ship.
+		// asCompatibleSubstituteFor tells Testcontainers this non-canonically-named
+		// image still speaks the Postgres protocol its wait strategy expects.
+		DockerImageName pgvectorImage =
+				DockerImageName.parse("pgvector/pgvector:pg17").asCompatibleSubstituteFor("postgres");
+		return new PostgreSQLContainer(pgvectorImage);
 	}
 
 }

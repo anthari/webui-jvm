@@ -1,6 +1,16 @@
 services:
   postgres:
-    image: 'postgres:17-alpine'
+    # pgvector, not plain postgres — vanilla Postgres images don't ship the
+    # extension, and RAG needs it for the embedding column.
+    image: 'pgvector/pgvector:pg17'
+    # Spring Boot's Docker Compose support recognizes "postgres" as a Postgres
+    # service by matching the image name — "pgvector/pgvector" doesn't match
+    # that pattern, so without this label it fails to configure a DataSource
+    # at all ("Failed to determine a suitable driver class") despite the
+    # container itself coming up healthy. This label says explicitly what
+    # kind of service this is instead of relying on image-name sniffing.
+    labels:
+      org.springframework.boot.service-connection: postgres
     environment:
       - 'POSTGRES_DB=webuijvm'
       - 'POSTGRES_PASSWORD=secret'

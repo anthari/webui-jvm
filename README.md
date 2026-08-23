@@ -10,7 +10,8 @@ A scoped, portfolio-sized rebuild of a slice of [Open WebUI](https://github.com/
 | Modularity | Spring Modulith 2.1 — package-per-module boundaries, enforced by an ArchUnit-backed test, not just convention |
 | Auth | Spring Security 7 — self-issued RSA-signed JWT (resource server + encoder), GitHub OAuth2 login, method-level RBAC |
 | Chat | Spring AI 2.0 `ChatClient` over Ollama, streamed token-by-token over WebSocket/STOMP, JWT-authenticated on the STOMP CONNECT frame, virtual threads on both the HTTP and STOMP channels |
-| Persistence | Spring Data JPA + Hibernate, Postgres |
+| RAG | Apache Tika ingestion, `TokenTextSplitter` chunking, pgvector via Spring AI's `VectorStore`, per-user retrieval wired into the chat stream with citations |
+| Persistence | Spring Data JPA + Hibernate, Postgres (pgvector-enabled image — see below) |
 | Testing | JUnit 5, Testcontainers (real Postgres in CI, not H2), Surefire for unit tests / Failsafe for integration tests |
 | Build | Maven (wrapper committed, no local Maven install required) |
 | CI | GitHub Actions (`.github/workflows/backend-ci.yml`) |
@@ -27,7 +28,8 @@ backend/
     chat/     — Chat/ChatMessage (owner referenced by id only, not a JPA
                 relationship — see the note in Chat.java), REST history
                 endpoints, WebSocket/STOMP config, streaming message handler
-    rag/      — stub, sprint 04
+                with retrieval + citations wired in
+    rag/      — KnowledgeController (Tika parse -> chunk -> embed -> pgvector)
     tools/    — Tools / MCP module (GitHub HTTP interface client demo)
   src/test/java/dev/webuijvm/
     ModularityTests.java              — fails the build on a module boundary violation
@@ -35,13 +37,15 @@ backend/
     core/auth/AuthFlowIT.java         — register/login/RBAC over the real security filter chain
     chat/ChatStreamIT.java            — real WebSocket, real JWT, real STOMP frames,
                                          stubbed model (see StubChatModelConfig)
+    chat/RagChatIT.java               — upload a doc, ask about it, assert the citation
+                                         comes back (stubbed embeddings, see rag/StubEmbeddingModelConfig)
 ```
 
 Each top-level package under `dev.webuijvm` is a Spring Modulith application module. `ModularityTests` calls `ApplicationModules.of(BackendApplication.class).verify()` — if `chat` reaches into `rag`'s internals without going through a public API, the build fails.
 
 ## Running locally
 
-Prerequisites: JDK 25, Docker (for Testcontainers and the dev Postgres instance).
+Prerequisites: JDK 25, Docker (for Testcontainers and the dev Postgres instance — note the dev/test image is `pgvector/pgvector:pg17`, not plain `postgres`, so RAG's embedding column has somewhere to live).
 
 ```bash
 cd backend
@@ -117,6 +121,17 @@ Sending a message and receiving the streamed reply happens over WebSocket/STOMP,
 
 `backend/src/test/java/dev/webuijvm/chat/ChatStreamIT.java` is a complete, runnable example of this exact flow using `WebSocketStompClient` — read that if you want working client code instead of the protocol description above.
 
+### Knowledge (RAG)
+
+Also needs Ollama, plus an embedding model pulled (`ollama pull nomic-embed-text` — 768-dimensional output, which is why `spring.ai.vectorstore.pgvector.dimensions=768` is hardcoded rather than inferred; swap both together if you use a different embedding model).
+
+```bash
+curl -X POST http://localhost:8080/api/knowledge -H "Authorization: Bearer <token>" \
+  -F "file=@notes.pdf"
+```
+
+Tika extracts the text (PDF, DOCX, plain text, whatever it supports), `TokenTextSplitter` chunks it, and each chunk is embedded and stored in pgvector tagged with your `ownerId` and the original filename. From then on, every chat message you send runs a similarity search scoped to your own uploads first — if anything relevant comes back, it's injected into the model's prompt as context, and the filenames used show up in the final streamed frame's `citations` array. Nothing uploaded yet, or nothing relevant found, just means an empty `citations` list and a plain, uncontextualized answer — same code path either way, no special-casing.
+
 ## Testing
 
 ```bash
@@ -124,13 +139,13 @@ cd backend
 ./mvnw clean verify
 ```
 
-This runs unit/context tests (Surefire) plus the Modulith boundary check, `UserRepositoryIT`, `AuthFlowIT`, and `ChatStreamIT` — all against a real Postgres container (Failsafe). None of it needs Ollama running; `ChatStreamIT` swaps in a stubbed `ChatModel` (`StubChatModelConfig`, `@Primary`) so the streaming test is deterministic and CI-safe. `verify` is also what CI runs.
+This runs unit/context tests (Surefire) plus the Modulith boundary check, `UserRepositoryIT`, `AuthFlowIT`, `ChatStreamIT`, and `RagChatIT` — all against a real pgvector-enabled Postgres container (Failsafe). None of it needs Ollama running; `StubChatModelConfig` and `StubEmbeddingModelConfig` (both `@Primary`) swap in canned models so both the streaming and RAG tests are deterministic and CI-safe. `verify` is also what CI runs.
 
 ## Sprint status
 
 - [x] **01 — Spring Boot 4 skeleton, Modulith-shaped.** Module boundaries, one JPA entity + Testcontainers IT, one declarative HTTP interface client, GitHub Actions CI.
 - [x] **02 — Auth (Spring Security 7, JWT, OAuth2).** Self-issued RSA-signed JWTs (register/login), GitHub OAuth2 login minting the same token type, `@PreAuthorize`-enforced admin endpoint, delegating password encoder.
 - [x] **03 — Streaming chat (Spring AI `ChatClient`, WebSocket/STOMP, virtual threads).** Chat/ChatMessage persistence (owner referenced by id — first real cross-module boundary), JWT-authenticated STOMP CONNECT, token-by-token streaming from a real Ollama model, virtual threads wired explicitly onto the STOMP channels (Spring MVC's virtual-thread switch doesn't cover them).
-- [ ] 04 — RAG slice (Tika, pgvector via Spring AI `VectorStore`)
+- [x] **04 — RAG slice (Tika, pgvector via Spring AI `VectorStore`).** Upload → Tika → chunk → embed → pgvector, per-user-scoped similarity search wired into the chat stream, citations surfaced on the final frame. Live-verified with a fact the model couldn't possibly know from training data.
 - [ ] 05 — Tool calling & MCP
 - [ ] 06 — Angular 22 UI (signals, zoneless, `httpResource()`)
