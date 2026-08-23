@@ -1,0 +1,27 @@
+# --- Maven / Java (backend/) ---
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+HELP.md
+
+# --- Node / Angular (frontend/, added in sprint 06) ---
+node_modules/
+dist/
+.angular/
+
+# --- IDEs ---
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+
+# --- OS ---
+.DS_Store
+Thumbs.db
