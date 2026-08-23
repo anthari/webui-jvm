@@ -46,7 +46,7 @@ class KnowledgeController {
 						.build())
 				.toList();
 
-		vectorStore.add(new TokenTextSplitter().apply(tagged));
+		vectorStore.add(TokenTextSplitter.builder().build().apply(tagged));
 
 		return ResponseEntity.status(HttpStatus.CREATED).build();
 	}

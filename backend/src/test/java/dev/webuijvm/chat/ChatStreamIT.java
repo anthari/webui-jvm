@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
 import dev.webuijvm.TestcontainersConfiguration;
+import dev.webuijvm.rag.StubEmbeddingModelConfig;
 import java.lang.reflect.Type;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -32,10 +33,15 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
  * CONNECT frame with a real JWT, sends a chat message and collects the
  * streamed tokens — against {@link StubChatModelConfig}'s canned model, so
  * this is deterministic and needs nothing running outside the JVM.
+ *
+ * <p>Also imports {@link StubEmbeddingModelConfig}: since sprint 04,
+ * ChatStreamController runs a similarity search on every send (empty results
+ * are fine, but the embedding call itself still has to succeed), so this test
+ * needs a working EmbeddingModel bean even though it isn't testing RAG.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureTestRestTemplate
-@Import({TestcontainersConfiguration.class, StubChatModelConfig.class})
+@Import({TestcontainersConfiguration.class, StubChatModelConfig.class, StubEmbeddingModelConfig.class})
 class ChatStreamIT {
 
 	@LocalServerPort
