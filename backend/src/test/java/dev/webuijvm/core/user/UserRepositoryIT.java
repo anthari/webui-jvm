@@ -28,7 +28,7 @@ class UserRepositoryIT {
 
 	@Test
 	void savesAndFindsUserByEmail() {
-		User user = new User("ada@example.com", "Ada Lovelace", "hashed-password");
+		User user = new User("ada@example.com", "Ada Lovelace", "hashed-password", Role.USER);
 		entityManager.persistAndFlush(user);
 
 		var found = userRepository.findByEmail("ada@example.com");
